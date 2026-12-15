@@ -1,0 +1,52 @@
+name: Build ClearBrowse for iPhone
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Extract the project source
+        run: unzip -q ClearBrowse.zip
+
+      - name: Build unsigned iPhone app
+        working-directory: ClearBrowse
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project ClearBrowse.xcodeproj -scheme ClearBrowse -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ClearBrowseBuild" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+      - name: Package device IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/ClearBrowseBuild/Build/Products/Debug-iphoneos/ClearBrowse.app"
+          staging="$(mktemp -d "$RUNNER_TEMP/clearbrowse-ipa.XXXXXX")"
+          ipa="$RUNNER_TEMP/ClearBrowse-unsigned.ipa"
+          test -f "$app/Info.plist"
+          test -f "$app/Fixtures/index.html"
+          /usr/bin/lipo -verify_arch arm64 "$app/ClearBrowse"
+          mkdir -p "$staging/Payload"
+          /usr/bin/ditto "$app" "$staging/Payload/ClearBrowse.app"
+          /usr/bin/ditto -c -k --keepParent "$staging/Payload" "$ipa"
+          /usr/bin/unzip -tq "$ipa"
+          /usr/bin/unzip -p "$ipa" Payload/ClearBrowse.app/Info.plist >/dev/null
+
+      - name: Upload IPA download
+        uses: actions/upload-artifact@v7
+        with:
+          name: ClearBrowse-unsigned-IPA
+          path: ${{ runner.temp }}/ClearBrowse-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 3
